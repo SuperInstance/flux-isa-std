@@ -56,7 +56,10 @@ impl FluxInstruction {
     }
 
     /// Encode to bytes: [opcode_byte, operand_count, operand_bytes...]
+    ///
+    /// Panics with more than 255 operands: the count is one byte.
     pub fn encode(&self) -> Vec<u8> {
+        assert!(self.operands.len() <= u8::MAX as usize, "too many operands");
         let mut buf = vec![self.opcode.to_byte(), self.operands.len() as u8];
         for &op in &self.operands {
             buf.extend_from_slice(&op.to_le_bytes());

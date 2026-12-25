@@ -73,21 +73,28 @@ impl FluxBytecode {
                 reason: "Bytecode too short".into(),
             });
         }
-        if &bytes[0..4] != &FLUX_MAGIC {
+        if bytes[0..4] != FLUX_MAGIC {
             return Err(BytecodeError::InvalidMagic);
         }
         let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-        if version > FLUX_VERSION {
+        if version != FLUX_VERSION {
             return Err(BytecodeError::UnsupportedVersion(version));
         }
         let count = u32::from_le_bytes([bytes[6], bytes[7], bytes[8], bytes[9]]) as usize;
-        let mut instructions = Vec::with_capacity(count);
+        // The count is only a claim. Each instruction takes at least two bytes.
+        let mut instructions = Vec::with_capacity(count.min((bytes.len() - 10) / 2));
         let mut offset = 10;
         for _ in 0..count {
             let (instr, consumed) = FluxInstruction::decode(bytes, offset)
                 .map_err(|e| BytecodeError::DecodeError { offset, reason: e })?;
             instructions.push(instr);
             offset += consumed;
+        }
+        if offset != bytes.len() {
+            return Err(BytecodeError::DecodeError {
+                offset,
+                reason: "Bytes left over after the last instruction".into(),
+            });
         }
         Ok(Self {
             version,
@@ -113,13 +120,13 @@ impl FluxBytecode {
             // Check jump targets
             if instr.opcode == FluxOpCode::Jmp || instr.opcode == FluxOpCode::Call {
                 if let Some(&target) = instr.operands.first() {
-                    let t = target as usize;
-                    if t >= self.instructions.len() {
+                    let t = crate::vm::index(target);
+                    if !matches!(t, Some(t) if t < self.instructions.len()) {
                         return Err(BytecodeError::ValidationError(format!(
                             "Instruction {} ({}): jump target {} out of range (max {})",
                             i,
                             instr.opcode,
-                            t,
+                            target,
                             self.instructions.len() - 1
                         )));
                     }

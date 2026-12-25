@@ -4,7 +4,7 @@ Standard library FLUX ISA constraint VM for embedded Linux — Raspberry Pi, Bea
 
 ## What It Does
 
-Receives validated constraint data from microcontrollers, runs FLUX bytecode, performs constraint solving and sonar physics calculations, then forwards results to PLATO or downstream consumers.
+Runs FLUX bytecode, checks constraints and does sonar physics calculations. It is a library and a command line tool. It has no networking and no constraint solver: getting data in from microcontrollers, and results out to PLATO, is up to you.
 
 ## Build
 
@@ -49,7 +49,8 @@ flux-isa-std validate program.flux
 # Disassemble to human-readable form
 flux-isa-std disassemble program.flux
 
-# Compile CSP JSON spec to FLUX
+# Compile CSP JSON spec to FLUX. This is a stub: it checks that the file is
+# JSON and writes a program that checks nothing.
 flux-isa-std compile --csp spec.json --output program.flux
 ```
 
@@ -65,12 +66,22 @@ flux-isa-std compile --csp spec.json --output program.flux
 
 ### Components
 
-- **Opcode** — 35 opcodes across 8 groups (Stack, Arithmetic, Logic, Comparison, Control, Memory, Constraint, IO)
+- **Opcode** — 37 opcodes across 8 groups (Stack, Arithmetic, Logic, Comparison, Control, Memory, Constraint, IO)
 - **Bytecode** — Binary format with 0xFLUX magic header, encode/decode, JSON serialization, file persistence
-- **VM** — Stack-based constraint VM with dynamic heap allocation, call stack, execution tracing
+- **VM** — Stack-based constraint VM with fixed-size memory, call stack, execution tracing, and limits on steps, stack and output
 - **Quality Gate** — Local validation: reject absolute claims, too-short content, missing fields
-- **Sonar Physics** — Mackenzie 1981 sound speed, Francois-Garrison absorption, wavelength, travel time
-- **Pipeline** — Receive → validate → execute → forward, with batch processing
+- **Sonar Physics** — Mackenzie 1981 sound speed, wavelength, travel time, and a rough absorption estimate. The absorption function is **not** the Francois-Garrison model: at 50 kHz, 15 °C, 35 PSU and 0 m it gives 2.5 dB/km where the full 1982 formula gives about 14. Do not rely on it.
+- **Pipeline** — Validate → execute → return the result, with batch processing
+
+## What Fails
+
+A broken sensor gives "not a number" (NaN). No constraint calls that met:
+
+- `ASSERT` and `CHECK` fail on 0 and on NaN.
+- Comparisons, `AND`, `OR`, `XOR`, `NOT` and `SHL` give NaN when an input is NaN, so `NOT` cannot turn it into "true".
+- A NaN or negative address or jump target is an error. So is a missing operand.
+- `DIV` and `MOD` by zero are errors.
+- Infinity is a number, not NaN. `ASSERT` passes on it. Check your ranges.
 
 ## Example: Sonar Constraint Program
 
@@ -93,7 +104,7 @@ bytecode.save_to_file("/data/constraints/sonar.flux")?;
 
 1. Cross-compile or build natively on the Pi
 2. Copy binary to `/usr/local/bin/flux-isa-std`
-3. Create systemd service for auto-start:
+3. Create a systemd service. A program runs once and exits, with status 1 if a constraint fails:
 
 ```ini
 [Unit]
@@ -101,8 +112,8 @@ Description=FLUX ISA Edge Node
 After=network.target
 
 [Service]
+Type=oneshot
 ExecStart=/usr/local/bin/flux-isa-std run /data/flux/program.flux
-Restart=always
 User=flux
 
 [Install]

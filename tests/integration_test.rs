@@ -243,8 +243,10 @@ fn test_step_execution() {
 
 #[test]
 fn test_tracing() {
-    let mut config = VMConfig::default();
-    config.trace_enabled = true;
+    let config = VMConfig {
+        trace_enabled: true,
+        ..VMConfig::default()
+    };
     let mut vm = FluxVM::new(config);
     let instructions = vec![
         make_push(1.0),

@@ -13,6 +13,12 @@ pub enum VMError {
         needed: usize,
         have: usize,
     },
+    #[error("Stack overflow: the limit is {max} items")]
+    StackOverflow { max: usize },
+    #[error("Missing or unusable operand for {opcode} at instruction {ip}")]
+    InvalidOperand { ip: usize, opcode: String },
+    #[error("Output limit reached: {max} lines")]
+    OutputLimit { max: usize },
     #[error("Division by zero")]
     DivisionByZero,
     #[error("Assertion failed at instruction {ip}: {message}")]
@@ -29,6 +35,35 @@ pub enum VMError {
     Bytecode(#[from] crate::bytecode::BytecodeError),
     #[error("Halted at instruction {0}")]
     Halted(usize),
+}
+
+/// Most lines `PRINT` and `EMIT` may produce in one run.
+pub const MAX_OUTPUT_LINES: usize = 65_536;
+
+/// A trace stops growing after this many entries or stack values.
+pub const MAX_TRACE_ENTRIES: usize = 100_000;
+pub const MAX_TRACE_VALUES: usize = 4_000_000;
+
+/// The result of a comparison or logic opcode. "Not a number" stays "not a
+/// number", so that `ASSERT` and `CHECK` fail on it even after a `NOT`.
+fn truth(a: f64, b: f64, f: impl Fn(f64, f64) -> bool) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if f(a, b) {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// True only for a condition that is met. "Not a number" is never met.
+fn holds(x: f64) -> bool {
+    x != 0.0 && !x.is_nan()
+}
+
+/// A number used as an address or a jump target.
+pub(crate) fn index(x: f64) -> Option<usize> {
+    (x.is_finite() && x >= 0.0).then_some(x as usize)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,6 +103,7 @@ pub struct FluxVM {
     config: VMConfig,
     instructions: Vec<FluxInstruction>,
     trace: Vec<ExecutionTrace>,
+    traced_values: usize,
     output: Vec<String>,
     halted: bool,
     instruction_count: usize,
@@ -83,6 +119,7 @@ impl FluxVM {
             config,
             instructions: Vec::new(),
             trace: Vec::new(),
+            traced_values: 0,
             output: Vec::new(),
             halted: false,
             instruction_count: 0,
@@ -99,6 +136,7 @@ impl FluxVM {
         self.memory.fill(0.0);
         self.ip = 0;
         self.trace.clear();
+        self.traced_values = 0;
         self.output.clear();
         self.halted = false;
         self.instruction_count = 0;
@@ -144,6 +182,7 @@ impl FluxVM {
     /// Load instructions for step-by-step execution (call step() after)
     pub fn load_instructions(&mut self, instructions: Vec<FluxInstruction>) {
         self.instructions = instructions;
+        self.reset();
     }
 
     /// Execute a single step. Returns Ok(true) if more steps available.
@@ -151,23 +190,51 @@ impl FluxVM {
         if self.halted || self.ip >= self.instructions.len() {
             return Ok(false);
         }
+        self.check_step_limit()?;
         self.exec_one()?;
         Ok(!self.halted && self.ip < self.instructions.len())
     }
 
     fn run(&mut self) -> Result<(), VMError> {
         while !self.halted && self.ip < self.instructions.len() {
-            if self.instruction_count >= self.config.max_instructions {
-                return Err(VMError::Halted(self.ip));
-            }
+            self.check_step_limit()?;
             self.exec_one()?;
         }
         Ok(())
     }
 
+    fn check_step_limit(&self) -> Result<(), VMError> {
+        if self.instruction_count >= self.config.max_instructions {
+            return Err(VMError::Halted(self.ip));
+        }
+        Ok(())
+    }
+
+    fn operand(&self, instr: &FluxInstruction) -> Result<f64, VMError> {
+        instr
+            .operands
+            .first()
+            .copied()
+            .ok_or_else(|| self.bad_operand(instr))
+    }
+
+    fn address(&self, instr: &FluxInstruction, x: f64) -> Result<usize, VMError> {
+        index(x).ok_or_else(|| self.bad_operand(instr))
+    }
+
+    fn bad_operand(&self, instr: &FluxInstruction) -> VMError {
+        VMError::InvalidOperand {
+            ip: self.ip,
+            opcode: instr.opcode.to_string(),
+        }
+    }
+
     fn exec_one(&mut self) -> Result<(), VMError> {
         let instr = self.instructions[self.ip].clone();
-        let stack_before = if self.config.trace_enabled {
+        let tracing = self.config.trace_enabled
+            && self.trace.len() < MAX_TRACE_ENTRIES
+            && self.traced_values < MAX_TRACE_VALUES;
+        let stack_before = if tracing {
             self.stack.clone()
         } else {
             Vec::new()
@@ -177,7 +244,7 @@ impl FluxVM {
 
         match instr.opcode {
             FluxOpCode::Push => {
-                let v = instr.operands.first().copied().unwrap_or(0.0);
+                let v = self.operand(&instr)?;
                 self.push(v)?;
             }
             FluxOpCode::Pop => {
@@ -261,59 +328,64 @@ impl FluxVM {
             FluxOpCode::And => {
                 let b = self.pop("AND")?;
                 let a = self.pop("AND")?;
-                self.push(if a != 0.0 && b != 0.0 { 1.0 } else { 0.0 })?;
+                self.push(truth(a, b, |a, b| a != 0.0 && b != 0.0))?;
             }
             FluxOpCode::Or => {
                 let b = self.pop("OR")?;
                 let a = self.pop("OR")?;
-                self.push(if a != 0.0 || b != 0.0 { 1.0 } else { 0.0 })?;
+                self.push(truth(a, b, |a, b| a != 0.0 || b != 0.0))?;
             }
             FluxOpCode::Not => {
                 let a = self.pop("NOT")?;
-                self.push(if a == 0.0 { 1.0 } else { 0.0 })?;
+                self.push(truth(a, a, |a, _| a == 0.0))?;
             }
             FluxOpCode::Xor => {
                 let b = self.pop("XOR")?;
                 let a = self.pop("XOR")?;
-                self.push(if (a != 0.0) ^ (b != 0.0) { 1.0 } else { 0.0 })?;
+                self.push(truth(a, b, |a, b| (a != 0.0) ^ (b != 0.0)))?;
             }
             FluxOpCode::Shl => {
                 let b = self.pop("SHL")?;
                 let a = self.pop("SHL")?;
-                self.push((a as u64).wrapping_shl(b as u32) as f64)?;
+                let shifted = (a as u64).wrapping_shl(b as u32) as f64;
+                self.push(if a.is_nan() || b.is_nan() {
+                    f64::NAN
+                } else {
+                    shifted
+                })?;
             }
             FluxOpCode::Eq => {
                 let b = self.pop("EQ")?;
                 let a = self.pop("EQ")?;
-                self.push(if a == b { 1.0 } else { 0.0 })?;
+                self.push(truth(a, b, |a, b| a == b))?;
             }
             FluxOpCode::Ne => {
                 let b = self.pop("NE")?;
                 let a = self.pop("NE")?;
-                self.push(if a != b { 1.0 } else { 0.0 })?;
+                self.push(truth(a, b, |a, b| a != b))?;
             }
             FluxOpCode::Lt => {
                 let b = self.pop("LT")?;
                 let a = self.pop("LT")?;
-                self.push(if a < b { 1.0 } else { 0.0 })?;
+                self.push(truth(a, b, |a, b| a < b))?;
             }
             FluxOpCode::Gt => {
                 let b = self.pop("GT")?;
                 let a = self.pop("GT")?;
-                self.push(if a > b { 1.0 } else { 0.0 })?;
+                self.push(truth(a, b, |a, b| a > b))?;
             }
             FluxOpCode::Le => {
                 let b = self.pop("LE")?;
                 let a = self.pop("LE")?;
-                self.push(if a <= b { 1.0 } else { 0.0 })?;
+                self.push(truth(a, b, |a, b| a <= b))?;
             }
             FluxOpCode::Ge => {
                 let b = self.pop("GE")?;
                 let a = self.pop("GE")?;
-                self.push(if a >= b { 1.0 } else { 0.0 })?;
+                self.push(truth(a, b, |a, b| a >= b))?;
             }
             FluxOpCode::Jmp => {
-                let target = instr.operands.first().copied().unwrap_or(0.0) as usize;
+                let target = self.address(&instr, self.operand(&instr)?)?;
                 if target >= self.instructions.len() {
                     return Err(VMError::InvalidJump { target });
                 }
@@ -321,7 +393,7 @@ impl FluxVM {
                 return Ok(());
             }
             FluxOpCode::Call => {
-                let target = instr.operands.first().copied().unwrap_or(0.0) as usize;
+                let target = self.address(&instr, self.operand(&instr)?)?;
                 if target >= self.instructions.len() {
                     return Err(VMError::InvalidJump { target });
                 }
@@ -349,7 +421,8 @@ impl FluxVM {
             }
             FluxOpCode::Nop => {}
             FluxOpCode::Load => {
-                let addr = self.pop("LOAD")? as usize;
+                let x = self.pop("LOAD")?;
+                let addr = self.address(&instr, x)?;
                 if addr >= self.memory.len() {
                     return Err(VMError::MemoryOutOfBounds {
                         index: addr,
@@ -359,7 +432,7 @@ impl FluxVM {
                 self.push(self.memory[addr])?;
             }
             FluxOpCode::Store => {
-                let addr = instr.operands.first().copied().unwrap_or(0.0) as usize;
+                let addr = self.address(&instr, self.operand(&instr)?)?;
                 if addr >= self.memory.len() {
                     return Err(VMError::MemoryOutOfBounds {
                         index: addr,
@@ -370,45 +443,33 @@ impl FluxVM {
                 self.memory[addr] = val;
             }
             FluxOpCode::LoadConst => {
-                let v = instr.operands.first().copied().unwrap_or(0.0);
+                let v = self.operand(&instr)?;
                 self.push(v)?;
             }
             FluxOpCode::Assert => {
                 let cond = self.pop("ASSERT")?;
-                if cond == 0.0 {
-                    let msg = instr
-                        .operands
-                        .first()
-                        .map(|_| "assertion value was zero")
-                        .unwrap_or("assertion value was zero")
-                        .to_string();
+                if !holds(cond) {
                     return Err(VMError::AssertionFailed {
                         ip: self.ip,
-                        message: msg,
+                        message: format!("assertion value was {cond}"),
                     });
                 }
             }
             FluxOpCode::Check => {
                 let cond = self.pop("CHECK")?;
-                if cond == 0.0 {
-                    let msg = "constraint check failed".to_string();
+                if !holds(cond) {
                     return Err(VMError::ConstraintFailed {
                         ip: self.ip,
-                        message: msg,
+                        message: format!("constraint value was {cond}"),
                     });
                 }
             }
-            FluxOpCode::Print => {
-                let v = self.pop("PRINT")?;
-                self.output.push(format!("{}", v));
-            }
-            FluxOpCode::Emit => {
-                let v = self.pop("EMIT")?;
-                self.output.push(format!("{}", v));
-            }
+            FluxOpCode::Print => self.print("PRINT")?,
+            FluxOpCode::Emit => self.print("EMIT")?,
         }
 
-        if self.config.trace_enabled {
+        if tracing {
+            self.traced_values += stack_before.len() + self.stack.len();
             self.trace.push(ExecutionTrace {
                 instruction_index: self.ip,
                 opcode: instr.opcode.to_string(),
@@ -423,13 +484,22 @@ impl FluxVM {
 
     fn push(&mut self, value: f64) -> Result<(), VMError> {
         if self.stack.len() >= self.config.max_stack_size {
-            return Err(VMError::StackUnderflow {
-                operation: "PUSH".into(),
-                needed: 1,
-                have: self.config.max_stack_size,
+            return Err(VMError::StackOverflow {
+                max: self.config.max_stack_size,
             });
         }
         self.stack.push(value);
+        Ok(())
+    }
+
+    fn print(&mut self, op: &str) -> Result<(), VMError> {
+        if self.output.len() >= MAX_OUTPUT_LINES {
+            return Err(VMError::OutputLimit {
+                max: MAX_OUTPUT_LINES,
+            });
+        }
+        let v = self.pop(op)?;
+        self.output.push(format!("{v}"));
         Ok(())
     }
 

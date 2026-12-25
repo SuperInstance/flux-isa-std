@@ -36,8 +36,10 @@ pub struct PipelineConfig {
 
 impl Default for PipelineConfig {
     fn default() -> Self {
-        let mut vm = VMConfig::default();
-        vm.trace_enabled = false;
+        let vm = VMConfig {
+            trace_enabled: false,
+            ..VMConfig::default()
+        };
         Self {
             vm,
             gate: GateConfig::default(),

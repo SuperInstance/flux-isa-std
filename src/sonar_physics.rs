@@ -1,7 +1,7 @@
-/// Sonar physics calculations — Mackenzie 1981 sound speed equation
-/// and simplified Francois-Garrison absorption model.
-///
-/// Designed for ARM Cortex-A53/A72 — full f64, no FPU limitations.
+//! Sonar physics calculations — Mackenzie 1981 sound speed equation
+//! and simplified Francois-Garrison absorption model.
+//!
+//! Designed for ARM Cortex-A53/A72 — full f64, no FPU limitations.
 
 /// Mackenzie (1981) equation for speed of sound in seawater.
 ///
