@@ -51,7 +51,11 @@ fn main() {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Run { file, trace, max_stack } => {
+        Commands::Run {
+            file,
+            trace,
+            max_stack,
+        } => {
             let bytecode = match FluxBytecode::load_from_file(&file) {
                 Ok(bc) => bc,
                 Err(e) => {
@@ -145,15 +149,13 @@ fn main() {
                     }
                     println!("Compiled to {}", path);
                 }
-                None => {
-                    match bytecode.to_json() {
-                        Ok(json) => println!("{}", json),
-                        Err(e) => {
-                            eprintln!("Error serializing: {}", e);
-                            process::exit(1);
-                        }
+                None => match bytecode.to_json() {
+                    Ok(json) => println!("{}", json),
+                    Err(e) => {
+                        eprintln!("Error serializing: {}", e);
+                        process::exit(1);
                     }
-                }
+                },
             }
         }
     }
