@@ -4,8 +4,8 @@ version = "0.2.0"
 edition = "2021"
 authors = ["Casey Digennaro <casey@superinstance.com>"]
 description = "Standard library FLUX ISA constraint VM for embedded Linux — Raspberry Pi to Jetson Nano edge nodes"
-license = "Apache-2.0"
-repository = "https://github.com/SuperInstance/forgemaster"
+license = "MIT"
+repository = "https://github.com/SuperInstance/flux-isa-std"
 keywords = ["flux", "constraint", "embedded-linux", "raspberry-pi", "edge"]
 categories = ["algorithms", "embedded", "science"]
 
