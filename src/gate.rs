@@ -76,6 +76,11 @@ impl QualityGate {
         }
         // Numeric bounds check
         if let Ok(num) = value.trim().parse::<f64>() {
+            // "NaN" parses, and is neither below nor above any bound.
+            let bounded = self.config.min_value.is_some() || self.config.max_value.is_some();
+            if num.is_nan() && bounded {
+                return GateVerdict::Reject("Value is not a number".into());
+            }
             if let Some(min) = self.config.min_value {
                 if num < min {
                     return GateVerdict::Reject(format!("Value {} below minimum {}", num, min));
@@ -144,8 +149,8 @@ impl QualityGate {
         let mut start = 0;
         while let Some(pos) = haystack_lower[start..].find(&needle_lower) {
             let abs_pos = start + pos;
-            let before_ok = abs_pos == 0
-                || !haystack_lower.as_bytes()[abs_pos - 1].is_ascii_alphabetic();
+            let before_ok =
+                abs_pos == 0 || !haystack_lower.as_bytes()[abs_pos - 1].is_ascii_alphabetic();
             let after_pos = abs_pos + needle_lower.len();
             let after_ok = after_pos >= haystack_lower.len()
                 || !haystack_lower.as_bytes()[after_pos].is_ascii_alphabetic();

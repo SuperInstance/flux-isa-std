@@ -1,7 +1,7 @@
-/// Sonar physics calculations — Mackenzie 1981 sound speed equation
-/// and simplified Francois-Garrison absorption model.
-///
-/// Designed for ARM Cortex-A53/A72 — full f64, no FPU limitations.
+//! Sonar physics calculations — Mackenzie 1981 sound speed equation
+//! and the Francois-Garrison 1982 absorption equation.
+//!
+//! Designed for ARM Cortex-A53/A72 — full f64, no FPU limitations.
 
 /// Mackenzie (1981) equation for speed of sound in seawater.
 ///
@@ -19,9 +19,7 @@ pub fn sound_speed(temp: f64, salinity: f64, depth: f64) -> f64 {
     let s = salinity;
     let d = depth;
 
-    1448.96
-        + 4.591 * t
-        - 5.304e-2 * t * t
+    1448.96 + 4.591 * t - 5.304e-2 * t * t
         + 2.374e-4 * t * t * t
         + 1.340 * (s - 35.0)
         + 1.630e-2 * d
@@ -30,49 +28,43 @@ pub fn sound_speed(temp: f64, salinity: f64, depth: f64) -> f64 {
         - 7.139e-13 * t * d * d * d
 }
 
-/// Simplified Francois-Garrison absorption coefficient.
+/// The acidity that the absorption formula is worked out for. Seawater is close
+/// to it, and it matters only below about 10 kHz.
+const PH: f64 = 8.0;
+
+/// Sound absorption in seawater, Francois and Garrison (1982), at pH 8.
 ///
 /// Parameters:
-/// - `freq_khz`: Frequency in kHz
+/// - `freq_khz`: Frequency in kHz (0.2 to 1000)
 /// - `depth`: Depth in meters
 /// - `temp`: Temperature in °C
-/// - `salinity`: Salinity in PSU
+/// - `salinity`: Salinity in PSU (about 30 to 35)
 ///
 /// Returns absorption in dB/km.
 pub fn absorption(freq_khz: f64, depth: f64, temp: f64, salinity: f64) -> f64 {
-    let f = freq_khz;
-    let t = temp;
-    let d = depth;
-    let s = salinity;
+    let (f, t, s, d) = (freq_khz, temp, salinity, depth);
+    let kelvin = t + 273.0;
+    let speed = 1412.0 + 3.21 * t + 1.19 * s + 0.0167 * d;
+    // One salt that takes up sound around its own frequency.
+    let salt = |strength: f64, own: f64| strength * own * f * f / (own * own + f * f);
 
-    // Francois-Garrison simplified (1982)
-    // Relaxation frequencies
-    let f1 = 0.78 * (s / 35.0).sqrt() * (t / 26.0).exp(); // boric acid (kHz)
-    let f2 = 42.0 * (t / 17.0).exp(); // magnesium sulfate (kHz)
+    let boric_acid = salt(
+        8.86 / speed * 10f64.powf(0.78 * PH - 5.0),
+        2.8 * (s / 35.0).sqrt() * 10f64.powf(4.0 - 1245.0 / kelvin),
+    );
+    let magnesium_sulfate = salt(
+        21.44 * s / speed * (1.0 + 0.025 * t) * (1.0 - 1.37e-4 * d + 6.2e-9 * d * d),
+        8.17 * 10f64.powf(8.0 - 1990.0 / kelvin) / (1.0 + 0.0018 * (s - 35.0)),
+    );
+    // The two lines meet at 20 °C. Some copies of the formula have 4.397e-4 for
+    // the first number, and with that they do not.
+    let water = if t <= 20.0 {
+        4.937e-4 - 2.59e-5 * t + 9.11e-7 * t * t - 1.5e-8 * t * t * t
+    } else {
+        3.964e-4 - 1.146e-5 * t + 1.45e-7 * t * t - 6.5e-10 * t * t * t
+    } * (1.0 - 3.83e-5 * d + 4.9e-10 * d * d);
 
-    // pH contribution
-    let a = (8.86 / t).exp();
-    let b = (-(d) / 2000.0).exp(); // depth correction
-
-    // Boric acid contribution
-    let a1 = 0.106 * ((f1 * f1 - f * f) / (f1 * f1 + f * f)).abs()
-        * f1
-        * f
-        / (f1 * f1 + f * f).max(1e-10);
-    let p1 = 1.0;
-
-    // Magnesium sulfate contribution
-    let a2 = 0.52 * (1.0 + t / 43.0) * (s / 35.0)
-        * ((f2 * f2 - f * f) / (f2 * f2 + f * f)).abs()
-        * f2
-        * f
-        / (f2 * f2 + f * f).max(1e-10);
-    let p2 = b;
-
-    // Pure water absorption
-    let a3 = 0.00049 * f * f;
-
-    (a1 * p1 + a2 * p2 + a3) * a
+    boric_acid + magnesium_sulfate + water * f * f
 }
 
 /// Wavelength in meters for a given frequency and conditions.
@@ -118,7 +110,11 @@ mod tests {
     fn test_sound_speed_surface() {
         // Fresh-ish water at surface: ~1482 m/s at 20°C, 35 PSU, 0m
         let c = sound_speed(20.0, 35.0, 0.0);
-        assert!(c > 1500.0 && c < 1530.0, "Sound speed {} out of expected range", c);
+        assert!(
+            c > 1500.0 && c < 1530.0,
+            "Sound speed {} out of expected range",
+            c
+        );
     }
 
     #[test]
@@ -126,21 +122,32 @@ mod tests {
         // Deep water: should be faster due to pressure
         let c_surface = sound_speed(10.0, 35.0, 0.0);
         let c_deep = sound_speed(10.0, 35.0, 4000.0);
-        assert!(c_deep > c_surface, "Deep water should have higher sound speed");
+        assert!(
+            c_deep > c_surface,
+            "Deep water should have higher sound speed"
+        );
     }
 
     #[test]
     fn test_wavelength() {
         // At 12 kHz, ~1500 m/s → λ ≈ 0.125m
         let wl = wavelength(12.0, 10.0, 35.0, 0.0);
-        assert!(wl > 0.10 && wl < 0.15, "Wavelength {} out of expected range", wl);
+        assert!(
+            wl > 0.10 && wl < 0.15,
+            "Wavelength {} out of expected range",
+            wl
+        );
     }
 
     #[test]
     fn test_travel_time() {
         // 1500m at ~1500 m/s → ~1 second
         let tt = travel_time(1500.0, 10.0, 35.0, 0.0);
-        assert!((tt - 1.0).abs() < 0.05, "Travel time {} not close to 1.0s", tt);
+        assert!(
+            (tt - 1.0).abs() < 0.05,
+            "Travel time {} not close to 1.0s",
+            tt
+        );
     }
 
     #[test]
