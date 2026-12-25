@@ -2,6 +2,31 @@
 
 Standard library FLUX ISA constraint VM for embedded Linux — Raspberry Pi, BeagleBone, NanoPi, Jetson Nano edge nodes.
 
+## Install
+
+```sh
+cargo add flux-isa-std
+```
+
+or in Cargo.toml:
+
+```toml
+[dependencies]
+flux-isa-std = "0.2.1"
+```
+
+Latest release: **0.2.1** — [docs.rs](https://docs.rs/flux-isa-std) · [source](https://github.com/SuperInstance/flux-isa-std) · [CHANGELOG](CHANGELOG.md)
+
+## Version history
+
+| Version | Released | What changed |
+|---|---|---|
+| 0.2.1 | 2026-12-25 | Released 2026-12-25. |
+| 0.2.0 | 2026-12-25 | The licence is MIT everywhere. `LICENSE` already said so; `Cargo.toml` and the README said Apache-2.0. Sonar: |
+| 0.1.0 | 2026-05-03 | Released 2026-05-03. |
+
+
+
 ## What It Does
 
 Runs FLUX bytecode, checks constraints and does sonar physics calculations. It is a library and a command line tool. It has no networking and no constraint solver: getting data in from microcontrollers, and results out to PLATO, is up to you.
