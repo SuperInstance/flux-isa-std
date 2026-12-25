@@ -54,6 +54,19 @@ flux-isa-std disassemble program.flux
 flux-isa-std compile --csp spec.json --output program.flux
 ```
 
+## Envelope
+
+The five FLUX versions use the same numbers for different things. An envelope says which version a program is for.
+
+```rust
+use flux_isa_std::envelope::{open, seal};
+
+let sealed = seal(&bytecode);
+let again = open(&sealed)?; // refuses other versions, damage and bare programs
+```
+
+`run`, `validate` and `disassemble` take sealed or bare files. The CRC finds accidents, not attackers. [The specification](https://github.com/SuperInstance/flux-isa/blob/main/docs/ENVELOPE.md).
+
 ## Architecture
 
 ```

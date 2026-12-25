@@ -1,7 +1,8 @@
 use clap::{Parser, Subcommand};
 use std::process;
 
-use flux_isa_std::bytecode::FluxBytecode;
+use flux_isa_std::bytecode::{BytecodeError, FluxBytecode};
+use flux_isa_std::envelope;
 use flux_isa_std::vm::{FluxVM, VMConfig};
 
 #[derive(Parser)]
@@ -47,6 +48,17 @@ enum Commands {
     },
 }
 
+/// Read a program file, sealed or bare. A bare one starts with "FLUX", so a
+/// first byte of 0x89 can only be an envelope.
+fn load(path: &str) -> Result<FluxBytecode, Box<dyn std::error::Error>> {
+    let bytes = std::fs::read(path).map_err(BytecodeError::Io)?;
+    if bytes.first() == Some(&envelope::MAGIC[0]) {
+        Ok(envelope::open(&bytes)?)
+    } else {
+        Ok(FluxBytecode::decode(&bytes)?)
+    }
+}
+
 fn main() {
     let cli = Cli::parse();
 
@@ -56,7 +68,7 @@ fn main() {
             trace,
             max_stack,
         } => {
-            let bytecode = match FluxBytecode::load_from_file(&file) {
+            let bytecode = match load(&file) {
                 Ok(bc) => bc,
                 Err(e) => {
                     eprintln!("Error loading {}: {}", file, e);
@@ -92,7 +104,7 @@ fn main() {
             }
         }
         Commands::Validate { file } => {
-            let bytecode = match FluxBytecode::load_from_file(&file) {
+            let bytecode = match load(&file) {
                 Ok(bc) => bc,
                 Err(e) => {
                     eprintln!("Error loading {}: {}", file, e);
@@ -108,7 +120,7 @@ fn main() {
             }
         }
         Commands::Disassemble { file } => {
-            let bytecode = match FluxBytecode::load_from_file(&file) {
+            let bytecode = match load(&file) {
                 Ok(bc) => bc,
                 Err(e) => {
                     eprintln!("Error loading {}: {}", file, e);
