@@ -2,6 +2,8 @@
 
 ## 0.2.0
 
+- The licence is MIT everywhere. `LICENSE` already said so; `Cargo.toml` and the README said Apache-2.0.
+
 Sonar:
 
 - **Sound absorption is now the Francois-Garrison 1982 formula.** The old one carried that name but was something else, and gave about a sixth of the true value at 50 kHz. If you set a range or a power by it, work it out again.
