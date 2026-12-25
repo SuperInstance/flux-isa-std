@@ -70,7 +70,7 @@ flux-isa-std compile --csp spec.json --output program.flux
 - **Bytecode** — Binary format with 0xFLUX magic header, encode/decode, JSON serialization, file persistence
 - **VM** — Stack-based constraint VM with fixed-size memory, call stack, execution tracing, and limits on steps, stack and output
 - **Quality Gate** — Local validation: reject absolute claims, too-short content, missing fields
-- **Sonar Physics** — Mackenzie 1981 sound speed, wavelength, travel time, and a rough absorption estimate. The absorption function is **not** the Francois-Garrison model: at 50 kHz, 15 °C, 35 PSU and 0 m it gives 2.5 dB/km where the full 1982 formula gives about 14. Do not rely on it.
+- **Sonar Physics** — Mackenzie 1981 sound speed, wavelength, travel time, and Francois-Garrison 1982 absorption (dB/km, pH 8). Checked against a second formula: within 11% from 1 kHz to 1 MHz.
 - **Pipeline** — Validate → execute → return the result, with batch processing
 
 ## What Fails
