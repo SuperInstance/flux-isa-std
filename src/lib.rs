@@ -2,6 +2,7 @@
 // Raspberry Pi / BeagleBone / NanoPi / Jetson Nano edge nodes
 
 pub mod bytecode;
+pub mod envelope;
 pub mod gate;
 pub mod instruction;
 pub mod opcode;
@@ -10,6 +11,7 @@ pub mod sonar_physics;
 pub mod vm;
 
 pub use bytecode::{BytecodeError, FluxBytecode};
+pub use envelope::EnvelopeError;
 pub use gate::{GateConfig, GateVerdict, QualityGate};
 pub use instruction::FluxInstruction;
 pub use opcode::{FluxOpCode, OpCodeGroup};

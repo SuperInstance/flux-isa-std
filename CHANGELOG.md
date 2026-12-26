@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- New `envelope::seal` and `envelope::open`: an envelope that says which FLUX version a program is for. A sealed program for another version, or a damaged one, is refused.
+- `run`, `validate` and `disassemble` take sealed files as well as bare ones.
+
 ## [0.2.1] - 2026-12-25
 
 ### Documentation
